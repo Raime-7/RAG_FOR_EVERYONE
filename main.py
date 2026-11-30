@@ -88,7 +88,7 @@ metrics = {  # dictionary of scoring metrics
 }
 
 # Recursive retrieval loop
-question = "What is CNIC number of Unais Amanullah and explain what was his final assessment project about"  # the user's question
+question = "your query"  # the user's question
 query = question  # the search query starts as the question
 seen_queries = set()  # remember queries already searched, to avoid repeats
 seen_ids = set()  # remember chunk IDs already collected, to avoid duplicates
