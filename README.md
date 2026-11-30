@@ -2,28 +2,104 @@
 
 A recursive, hybrid retrieval pipeline over PDF documents. A judge LLM decides when the retrieved context is enough, and RAGAS scores the final answer.
 
-## How it works
+## Highlights
 
-1. **Load** PDFs from a folder with LlamaIndex.
-2. **Split** each PDF into sentences, keeping a 3-sentence window around each one.
-3. **Index** the sentences in a local Qdrant vector database (embeddings: `BAAI/bge-small-en-v1.5`).
-4. **Retrieve** with hybrid search: vector search plus BM25 keyword search, merged with Reciprocal Rank Fusion.
-5. **Refine** results: swap each sentence for its surrounding window, then rerank with `BAAI/bge-reranker-large`.
-6. **Recurse**: a judge LLM checks whether the context answers the question. If not, it writes a follow-up query. Up to 3 rounds.
-7. **Answer** with the main LLM, using only the gathered context.
-8. **Score** the answer with RAGAS: faithfulness, answer relevancy, and context precision.
+- **Hybrid retrieval**: vector search (meaning) plus BM25 (exact keywords), merged with Reciprocal Rank Fusion.
+- **Sentence-window chunking**: matches single sentences but returns a 3-sentence window, so answers have context.
+- **Qdrant vector database**: local, free, and persistent. The index is built once and reused.
+- **Reranking**: a cross-encoder (`BAAI/bge-reranker-large`) re-scores candidates and keeps the best 3.
+- **Recursive retrieval**: a judge LLM checks whether the context is enough and asks follow-up questions, up to 3 rounds, with repeat detection.
+- **Grounded answers**: the answer model is told to use only the gathered context.
+- **Measured quality**: RAGAS scores faithfulness, answer relevancy, and context precision on every run.
+- **Provider-flexible**: works with OpenRouter by default, and can switch to OpenAI, Anthropic, Google AI Studio, Ollama, or Hugging Face.
+- **Clean code**: no hardcoded paths or personal data. Settings come from `.env` and named constants.
+
+## Pipeline
+
+```
+PDFs
+  │
+  ▼
+Sentence-window parser  ──►  nodes (sentence + 3-sentence window)
+  │
+  ▼
+Qdrant (vector index)   ◄──  embeddings (bge-small-en-v1.5)
+  │
+  ▼
+┌───────────────────────────────────────────┐
+│ Hybrid search: vector top-6 + BM25 top-6  │
+│ merged with Reciprocal Rank Fusion        │
+└───────────────────────────────────────────┘
+  │
+  ▼
+Window swap  ──►  Reranker (keep top 3)
+  │
+  ▼
+Judge LLM: "SUFFICIENT" or "FOLLOWUP: new query"
+  │            │
+  │            └── repeat (max 3 rounds, no repeated queries)
+  ▼
+Answer LLM (uses only gathered context)
+  │
+  ▼
+RAGAS: faithfulness · answer relevancy · context precision
+```
+
+### Components
+
+**Sentence-window chunking** (`load_nodes()`, `WINDOW_SIZE = 3`)
+Each PDF is split into single sentences, and each keeps the 3 sentences around it. Small units match questions precisely, and the wider window gives the model enough text to answer correctly.
+
+**Embeddings and Qdrant** (`build_index()`, `QDRANT_PATH`)
+Each sentence becomes a vector stored in a local Qdrant database. Search matches meaning, so "salary" can match "pay". The index is built on the first run and reused after that.
+
+**BM25 keyword search** (`BM25Retriever`)
+A classic keyword ranking that runs alongside vector search. It catches exact strings like names, project titles, and ID numbers that embeddings can miss.
+
+**QueryFusionRetriever** (`mode="reciprocal_rerank"`, `num_queries=1`)
+Runs vector and BM25 search, then merges both lists with Reciprocal Rank Fusion. A result ranked high in either list rises to the top. `num_queries=1` skips extra LLM calls that generate query variants, which keeps cost and latency down.
+
+**Window swap** (`MetadataReplacementPostProcessor`)
+Replaces each matched sentence with its full window before the answer step. Search finds the precise sentence, and the answer model reads the wider context.
+
+**Reranker** (`SentenceTransformerRerank`, `RERANK_TOP_N = 3`)
+A cross-encoder reads each query-candidate pair together and scores relevance. Vector and keyword scores are rough, so this step gives a much more accurate ordering and reduces noise.
+
+**Recursive retrieval** (`gather_hits()`, `ask_judge()`, `MAX_DEPTH = 3`)
+After each search round, the judge LLM is asked whether the question can be fully answered from the gathered context. If not, it returns a follow-up query. The loop stops on `SUFFICIENT`, after 3 rounds, or when a query repeats. Multi-part questions often need information from several places, and the judge finds the gaps.
+
+**Grounded answer generation** (`main()`)
+The answer model receives only the gathered context and the question, with an instruction to answer from that context. This limits made-up facts.
+
+**RAGAS evaluation** (`metrics`, `SingleTurnSample`)
+
+| Metric | Question it answers |
+|---|---|
+| **Faithfulness** | Is every claim in the answer supported by the retrieved context? |
+| **Answer relevancy** | Does the answer address the question? |
+| **Context precision** | Is the retrieved context useful, or mostly noise? |
+
+RAGAS turns "this answer looks good" into a number, so you can compare changes such as a new reranker or chunk size.
+
+### Reading the scores
+
+Run several questions and average the three scores. A single run can mislead.
+
+- Low **faithfulness**: the answer adds facts not in the context. Tighten the prompt or use a stronger model.
+- Low **answer relevancy**: the answer drifts from the question. Check the prompt and the question wording.
+- Low **context precision**: too much noise was retrieved. Try a different reranker, a smaller `TOP_K`, or a smaller `WINDOW_SIZE`.
 
 ## Project structure
 
 ```
 .
-├── main.py              # the pipeline
-├── requirements.txt     # Python dependencies
-├── .env                 # your API keys and model names (not committed)
-├── .gitignore           # keeps secrets and personal files out of Git
+├── main.py                  # the pipeline
+├── requirements.txt         # Python dependencies
+├── .env                     # your API keys and model names (not committed)
+├── .gitignore               # keeps secrets and personal files out of Git
 ├── README.md
 ├── documents_to_retrieve/   # your PDFs (not committed)
-└── qdrant_db/           # local vector index, created on first run (not committed)
+└── qdrant_db/               # local vector index, created on first run (not committed)
 ```
 
 ## Requirements
@@ -57,9 +133,7 @@ Put your PDFs in the `documents_to_retrieve` folder.
 python main.py
 ```
 
-The first run downloads the embedding and reranker models from Hugging Face and builds the index in `qdrant_db/`. Later runs reuse the index.
-
-Each search round prints its query and the judge's verdict. The script then prints the answer and the three RAGAS scores.
+The first run downloads the embedding and reranker models from Hugging Face and builds the index in `qdrant_db/`. Later runs reuse the index. Each search round prints its query and the judge's verdict, then the script prints the answer and the three RAGAS scores.
 
 ## Settings
 
@@ -88,7 +162,7 @@ Set at the top of `main.py`:
 
 ## Using a different model provider
 
-The script uses LlamaIndex, so you can switch the main and judge models to other providers. Only the LLM setup changes. Retrieval, RAGAS, and the rest of the code stay the same.
+Only the LLM setup changes. Retrieval, RAGAS, and the rest of the code stay the same.
 
 ### 1. Install the provider package
 
@@ -122,7 +196,7 @@ HF_TOKEN=your_token
 # Ollama needs no key. Install Ollama and run: ollama pull llama3.1
 ```
 
-Keep only the keys you use. Add one `LLM_PROVIDER` line to choose the provider:
+Keep only the keys you use, and add one line to choose the provider:
 
 ```
 LLM_PROVIDER=openrouter        # openrouter | openai | anthropic | google | ollama | huggingface
@@ -132,7 +206,7 @@ JUDGE_MODEL=your-judge-model
 
 ### 3. Replace the LLM setup in `main.py`
 
-Add this function near the top of `main.py`, below the constants. It returns an LLM for the chosen provider. Add the imports inside the function so you only need the package for the provider you use.
+Add this below the constants. Imports sit inside each branch, so you only need the package for the provider you use.
 
 ```python
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "openrouter")
@@ -179,11 +253,11 @@ llm = build_llm(MAIN_MODEL)
 judge = build_llm(JUDGE_MODEL)
 ```
 
-Also update the check at the top of `check_env()` so it requires the key for your provider, not always `OPENROUTER_API_KEY`.
+Also update `check_env()` so it requires the key for your provider, not always `OPENROUTER_API_KEY`.
 
 ### Example model names
 
-Model names change often. Check each provider's current list before you set them.
+Model names change often. Check each provider's current list before setting them.
 
 | Provider | Example `MAIN_MODEL` | Notes |
 |---|---|---|
@@ -196,11 +270,18 @@ Model names change often. Check each provider's current list before you set them
 
 ### Notes on switching
 
-- **Local models (Ollama)** have no key and no cost, but answers depend on your hardware. Smaller models may follow the judge's one-line format less reliably. If the judge output is wrong, try a larger model.
+- **Local models (Ollama)** have no key and no cost, but answer quality depends on your hardware. Smaller models may follow the judge's one-line format less reliably.
 - **The judge's output format matters.** The loop expects exactly `SUFFICIENT` or `FOLLOWUP: <query>`. Use a model that follows instructions well for `JUDGE_MODEL`.
-- **Context window and output limits** differ between models. If you get a token-limit error, lower `ANSWER_MAX_TOKENS` or `CONTEXT_WINDOW`.
-- **RAGAS** uses the judge model, so scoring cost and speed follow the judge you choose.
-- Do not put keys in `main.py`. Keep them in `.env`.
+- **Token limits differ by model.** If you get a token-limit error, lower `ANSWER_MAX_TOKENS` or `CONTEXT_WINDOW`.
+- **RAGAS uses the judge model**, so scoring cost and speed follow the judge you choose.
+- Never put keys in `main.py`. Keep them in `.env`.
+
+## Limits
+
+- Scores depend on the judge model. A weak judge can send the loop in the wrong direction.
+- The loop is capped at 3 rounds, so very complex questions may be only partly answered.
+- RAGAS makes several extra LLM calls per run, which costs time and money.
+- Scanned PDFs without a text layer need OCR before they can be indexed.
 
 ## Notes
 
