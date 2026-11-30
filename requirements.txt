@@ -1,0 +1,10 @@
+llama-index-core
+llama-index-embeddings-huggingface
+llama-index-llms-openrouter
+llama-index-retrievers-bm25
+llama-index-vector-stores-qdrant
+qdrant-client
+rank-bm25
+sentence-transformers
+ragas
+python-dotenv
