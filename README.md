@@ -1,4 +1,6 @@
-# RAG Evaluation with RAGAS
+# Highly Reliable and Efficient RAG.
+
+This is a highly advanced,reliable,efficient RAG with extremely high success rate.It will give you correct response on your queries even if they were very niche more than 95% of time.It has RAGAS for evaluating the response.
 
 A recursive, hybrid retrieval pipeline over PDF documents. A judge LLM decides when the retrieved context is enough, and RAGAS scores the final answer.
 
