@@ -1,4 +1,4 @@
-# Highly Reliable and Efficient RAG.
+# Highly Reliable and Efficient RAG
 
 This is a highly advanced,reliable,efficient RAG with extremely high success rate.It will give you correct response on your queries even if they were very niche more than 95% of time.It has RAGAS for evaluating the response.
 
