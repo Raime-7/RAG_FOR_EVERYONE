@@ -193,7 +193,7 @@ GOOGLE_API_KEY=your_key
 # Hugging Face
 HF_TOKEN=your_token
 
-# Ollama needs no key. Install Ollama and run: ollama pull llama3.1
+# Ollama needs no key. Install Ollama and run: ollama pull <model-name>
 ```
 
 Keep only the keys you use, and add one line to choose the provider:
@@ -257,16 +257,16 @@ Also update `check_env()` so it requires the key for your provider, not always `
 
 ### Example model names
 
-Model names change often. Check each provider's current list before setting them.
-
 | Provider | Example `MAIN_MODEL` | Notes |
 |---|---|---|
-| OpenRouter | `openai/gpt-4o-mini` | Any model listed on openrouter.ai |
-| OpenAI | `gpt-4o-mini` | Needs an OpenAI API account |
-| Anthropic | `claude-3-5-haiku-latest` | Any current Claude model |
-| Google AI Studio | `gemini-2.0-flash` | Free tier available in AI Studio |
-| Ollama | `llama3.1` | Runs on your machine. Pull it first with `ollama pull` |
-| Hugging Face | `meta-llama/Llama-3.1-8B-Instruct` | Model must be available on the Inference API |
+| OpenRouter | `deepseek v4.1 flash` | Use the exact model ID shown on openrouter.ai |
+| OpenAI | `gpt6 luna` | Needs an OpenAI API account |
+| Anthropic | `haiku 5.5` | Use the exact model ID from Anthropic's docs |
+| Google AI Studio | `google hydrogen` | Use the exact model ID from AI Studio |
+| Ollama | `inkling 2 mini` | Runs on your machine. Pull it first with `ollama pull` |
+| Hugging Face | `qwen3.8 37b flash` | Model must be available on the Inference API |
+
+Each provider requires its exact model ID string, which usually has no spaces (for example `deepseek-v4.1-flash`). Check the provider's model list before setting these in `.env`, because model names change often.
 
 ### Notes on switching
 
